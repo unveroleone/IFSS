@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+asyncpg
+python-jose[cryptography]
+httpx
+python-multipart
+aiofiles
+pydantic-settings
