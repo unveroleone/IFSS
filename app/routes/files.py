@@ -13,7 +13,11 @@ from fastapi.responses import FileResponse
 from app.config import settings
 from app.database import get_db
 from app.dependencies import get_current_user
-from app.models.file import ActivityOut, FileOut, FileUpdate, FileRename, MetadataUpdate, VisibilityUpdate
+from app.models.file import (
+    ActivityOut, BatchRequest, BatchOperation, BatchResult,
+    FileOut, FileUpdate, FileRename, FileVersionOut, FolderCreate, FolderOut,
+    MetadataUpdate, MoveFile, TagUpdate, VisibilityUpdate,
+)
 from app.models.share import Visibility
 from app.utils.webhooks import fire_webhooks
 
@@ -179,6 +183,152 @@ async def list_files(
 
     rows = await db.fetch(query, *params)
     return [_row_to_dict(r) for r in rows]
+
+
+# ── Trash / recent / batch / folders  (must be before /{file_id}) ────────────
+
+@router.get("/trash", response_model=list[FileOut])
+async def list_trash(
+    skip: int = 0, limit: int = 50,
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    rows = await db.fetch(
+        """SELECT * FROM files WHERE owner_id = $1 AND deleted_at IS NOT NULL
+           ORDER BY deleted_at DESC LIMIT $2 OFFSET $3""",
+        current_user["id"], limit, skip,
+    )
+    return [_row_to_dict(r) for r in rows]
+
+
+@router.get("/recent", response_model=list[FileOut])
+async def recent_files(
+    limit: int = 20,
+    sort_by: str = "created_at",   # created_at | updated_at | size
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    allowed_sorts = {"created_at", "updated_at", "size"}
+    col = sort_by if sort_by in allowed_sorts else "created_at"
+    rows = await db.fetch(
+        f"SELECT * FROM files WHERE owner_id = $1 AND deleted_at IS NULL"
+        f" ORDER BY {col} DESC LIMIT $2",
+        current_user["id"], limit,
+    )
+    return [_row_to_dict(r) for r in rows]
+
+
+@router.post("/batch", response_model=BatchResult)
+async def batch_operation(
+    body: BatchRequest,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    succeeded: list[int] = []
+    failed: list[int] = []
+    now = datetime.now(timezone.utc)
+
+    for fid in body.file_ids:
+        try:
+            row = await db.fetchrow(
+                "SELECT id, name, tags FROM files WHERE id = $1 AND owner_id = $2",
+                fid, current_user["id"],
+            )
+            if not row:
+                failed.append(fid)
+                continue
+
+            if body.operation == BatchOperation.delete:
+                await db.execute(
+                    "UPDATE files SET deleted_at = $1 WHERE id = $2", now, fid,
+                )
+                background.add_task(fire_webhooks, db, current_user["id"], "file.deleted",
+                                    {"file_id": fid, "name": row["name"]})
+
+            elif body.operation == BatchOperation.restore:
+                await db.execute("UPDATE files SET deleted_at = NULL WHERE id = $1", fid)
+
+            elif body.operation == BatchOperation.visibility:
+                vis = (body.data or {}).get("visibility", "private")
+                await db.execute(
+                    "UPDATE files SET visibility = $1, is_public = $2 WHERE id = $3",
+                    vis, vis == "public", fid,
+                )
+
+            elif body.operation == BatchOperation.add_tags:
+                new_tags = (body.data or {}).get("tags", [])
+                existing = list(row["tags"] or [])
+                merged = list(dict.fromkeys(existing + new_tags))
+                await db.execute("UPDATE files SET tags = $1 WHERE id = $2", merged, fid)
+
+            elif body.operation == BatchOperation.remove_tags:
+                remove = set((body.data or {}).get("tags", []))
+                existing = list(row["tags"] or [])
+                updated_tags = [t for t in existing if t not in remove]
+                await db.execute("UPDATE files SET tags = $1 WHERE id = $2", updated_tags, fid)
+
+            succeeded.append(fid)
+        except Exception:
+            failed.append(fid)
+
+    return {"succeeded": succeeded, "failed": failed}
+
+
+@router.post("/folders", response_model=FolderOut, status_code=status.HTTP_201_CREATED)
+async def create_folder(
+    body: FolderCreate,
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    if body.parent_id is not None:
+        parent = await db.fetchrow(
+            "SELECT id FROM folders WHERE id = $1 AND owner_id = $2",
+            body.parent_id, current_user["id"],
+        )
+        if not parent:
+            raise HTTPException(status_code=404, detail="Parent folder not found")
+
+    row = await db.fetchrow(
+        "INSERT INTO folders (owner_id, name, parent_id) VALUES ($1,$2,$3) RETURNING *",
+        current_user["id"], body.name.strip(), body.parent_id,
+    )
+    return dict(row)
+
+
+@router.get("/folders", response_model=list[FolderOut])
+async def list_folders(
+    parent_id: Optional[int] = None,
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    if parent_id is None:
+        rows = await db.fetch(
+            "SELECT * FROM folders WHERE owner_id = $1 AND parent_id IS NULL ORDER BY name",
+            current_user["id"],
+        )
+    else:
+        rows = await db.fetch(
+            "SELECT * FROM folders WHERE owner_id = $1 AND parent_id = $2 ORDER BY name",
+            current_user["id"], parent_id,
+        )
+    return [dict(r) for r in rows]
+
+
+@router.delete("/folders/{folder_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_folder(
+    folder_id: int,
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    row = await db.fetchrow(
+        "SELECT id FROM folders WHERE id = $1 AND owner_id = $2",
+        folder_id, current_user["id"],
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Folder not found")
+    # Files in folder are set to NULL folder_id via ON DELETE SET NULL
+    await db.execute("DELETE FROM folders WHERE id = $1", folder_id)
 
 
 @router.get("/{file_id}", response_model=FileOut)
@@ -480,6 +630,162 @@ async def delete_file(
         fire_webhooks, db, current_user["id"], "file.deleted",
         {"file_id": file_id, "name": row["name"]},
     )
+
+
+# ── Soft-delete restore ──────────────────────────────────────────────────────
+
+@router.patch("/{file_id}/restore", response_model=FileOut)
+async def restore_file(
+    file_id: int,
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    row = await db.fetchrow(
+        "SELECT id FROM files WHERE id = $1 AND owner_id = $2 AND deleted_at IS NOT NULL",
+        file_id, current_user["id"],
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="File not found in trash")
+    updated = await db.fetchrow(
+        "UPDATE files SET deleted_at = NULL WHERE id = $1 RETURNING *", file_id,
+    )
+    return _row_to_dict(updated)
+
+
+# ── Tag management ────────────────────────────────────────────────────────────
+
+@router.patch("/{file_id}/tags", response_model=FileOut)
+async def update_tags(
+    file_id: int,
+    body: TagUpdate,
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    row = await db.fetchrow(
+        "SELECT id, tags FROM files WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+        file_id, current_user["id"],
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    if body.replace is not None:
+        new_tags = body.replace
+    else:
+        existing = list(row["tags"] or [])
+        if body.add:
+            existing = list(dict.fromkeys(existing + body.add))
+        if body.remove:
+            remove_set = set(body.remove)
+            existing = [t for t in existing if t not in remove_set]
+        new_tags = existing
+
+    updated = await db.fetchrow(
+        "UPDATE files SET tags = $1 WHERE id = $2 RETURNING *", new_tags, file_id,
+    )
+    return _row_to_dict(updated)
+
+
+# ── Move to folder ────────────────────────────────────────────────────────────
+
+@router.patch("/{file_id}/move", response_model=FileOut)
+async def move_file(
+    file_id: int,
+    body: MoveFile,
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    row = await db.fetchrow(
+        "SELECT id FROM files WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+        file_id, current_user["id"],
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    if body.folder_id is not None:
+        folder = await db.fetchrow(
+            "SELECT id FROM folders WHERE id = $1 AND owner_id = $2",
+            body.folder_id, current_user["id"],
+        )
+        if not folder:
+            raise HTTPException(status_code=404, detail="Folder not found")
+
+    updated = await db.fetchrow(
+        "UPDATE files SET folder_id = $1 WHERE id = $2 RETURNING *",
+        body.folder_id, file_id,
+    )
+    return _row_to_dict(updated)
+
+
+# ── File versions ─────────────────────────────────────────────────────────────
+
+@router.get("/{file_id}/versions", response_model=list[FileVersionOut])
+async def list_versions(
+    file_id: int,
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    row = await db.fetchrow(
+        "SELECT id FROM files WHERE id = $1 AND owner_id = $2",
+        file_id, current_user["id"],
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    rows = await db.fetch(
+        "SELECT * FROM file_versions WHERE file_id = $1 ORDER BY version DESC", file_id,
+    )
+    return [dict(r) for r in rows]
+
+
+@router.post("/{file_id}/versions", response_model=FileVersionOut, status_code=status.HTTP_201_CREATED)
+async def upload_new_version(
+    file_id: int,
+    file: UploadFile = File(...),
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    existing = await db.fetchrow(
+        "SELECT * FROM files WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+        file_id, current_user["id"],
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    content = await file.read()
+    checksum = hashlib.sha256(content).hexdigest()
+    size = len(content)
+
+    # Save current version snapshot first
+    current_version = await db.fetchval(
+        "SELECT COALESCE(MAX(version), 0) FROM file_versions WHERE file_id = $1", file_id,
+    )
+    await db.execute(
+        """INSERT INTO file_versions (file_id, version, file_path, size, checksum, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6)""",
+        file_id, current_version + 1,
+        existing["file_path"], existing["size"], existing["checksum"], current_user["id"],
+    )
+
+    # Write new file to disk
+    _, dot_ext = os.path.splitext(existing["name"])
+    ext = dot_ext.lstrip(".") or None
+    filename = f"{checksum}.{ext}" if ext else checksum
+    relative_path = os.path.join(str(current_user["id"]), filename)
+    abs_path = _safe_path(relative_path)
+    os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+    async with aiofiles.open(abs_path, "wb") as f:
+        await f.write(content)
+
+    # Update files record
+    await db.execute(
+        "UPDATE files SET file_path = $1, size = $2, checksum = $3 WHERE id = $4",
+        relative_path, size, checksum, file_id,
+    )
+
+    new_version = await db.fetchrow(
+        "SELECT * FROM file_versions WHERE file_id = $1 ORDER BY version DESC LIMIT 1", file_id,
+    )
+    return dict(new_version)
 
 
 def _row_to_dict(row) -> dict:

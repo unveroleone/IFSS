@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from app.config import settings
 from app.database import get_db
 from app.dependencies import get_current_user
-from app.models.share import ShareLinkCreate, ShareLinkOut, ShareLinkAccess, ShareLinkUpdate
+from app.models.share import ShareLinkCreate, ShareLinkOut, ShareLinkAccess, ShareLinkUpdate, ShareLinkStatsOut, BulkShareCreate
 from app.utils.webhooks import fire_webhooks
 
 router = APIRouter(tags=["share"])
@@ -285,3 +285,84 @@ async def _resolve_link(token: str, password: Optional[str], db) -> tuple[dict, 
     link.pop("file_deleted_at")
 
     return link, file
+
+
+# ── Share link stats ──────────────────────────────────────────────────────────
+
+@router.get("/files/{file_id}/links/{link_id}/stats", response_model=ShareLinkStatsOut)
+async def share_link_stats(
+    file_id: int,
+    link_id: int,
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    link = await db.fetchrow(
+        """SELECT * FROM share_links
+           WHERE id = $1 AND file_id = $2 AND deleted_at IS NULL""",
+        link_id, file_id,
+    )
+    if not link:
+        raise HTTPException(status_code=404, detail="Share link not found")
+
+    # Verify caller owns the file
+    file_row = await db.fetchrow(
+        "SELECT id FROM files WHERE id = $1 AND owner_id = $2",
+        file_id, current_user["id"],
+    )
+    if not file_row:
+        raise HTTPException(status_code=403, detail="Not authorised")
+
+    recent = await db.fetch(
+        """SELECT event, ip_address, created_at FROM file_activity
+           WHERE share_token = $1 ORDER BY created_at DESC LIMIT 10""",
+        link["token"],
+    )
+
+    d = dict(link)
+    d["has_password"] = d.pop("password_hash") is not None
+    d["recent_downloads"] = [dict(r) for r in recent]
+    # Ensure view_count key (added by migration 005, default 0)
+    d.setdefault("view_count", 0)
+    d.setdefault("last_accessed_at", None)
+    return d
+
+
+# ── Bulk share create ─────────────────────────────────────────────────────────
+
+@router.post("/files/{file_id}/share-bulk", response_model=list[dict])
+async def bulk_share(
+    file_id: int,
+    body: BulkShareCreate,
+    background: BackgroundTasks,
+    db=Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    row = await db.fetchrow(
+        "SELECT id FROM files WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+        file_id, current_user["id"],
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    ph = _hash_password(body.password) if body.password else None
+    results = []
+
+    for recipient in body.recipients:
+        token = secrets.token_urlsafe(32)
+        link = await db.fetchrow(
+            """INSERT INTO share_links
+               (file_id, token, password_hash, max_uses, expires_at)
+               VALUES ($1,$2,$3,$4,$5) RETURNING id, token""",
+            file_id, token, ph, body.max_uses, body.expires_at,
+        )
+        results.append({
+            "recipient": recipient,
+            "token": link["token"],
+            "link_id": link["id"],
+        })
+
+    background.add_task(
+        fire_webhooks, db, current_user["id"], "file.shared",
+        {"file_id": file_id, "bulk": True, "count": len(results)},
+    )
+    return results

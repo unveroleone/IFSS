@@ -38,3 +38,24 @@ class ShareLinkUpdate(BaseModel):
     max_uses: Optional[int] = None
     expires_at: Optional[datetime] = None
     remove_expiry: bool = False
+
+
+class ShareLinkStatsOut(BaseModel):
+    id: int
+    file_id: int
+    token: str
+    use_count: int
+    view_count: int
+    last_accessed_at: Optional[datetime]
+    created_at: datetime
+    expires_at: Optional[datetime]
+    max_uses: Optional[int]
+    has_password: bool
+    recent_downloads: list[dict]  # last 10 activity entries
+
+
+class BulkShareCreate(BaseModel):
+    recipients: list[str]            # email or label per link
+    password: Optional[str] = None   # same password for all
+    max_uses: Optional[int] = None   # per link
+    expires_at: Optional[datetime] = None
