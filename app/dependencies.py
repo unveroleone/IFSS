@@ -1,4 +1,6 @@
+import time
 import urllib.parse
+from typing import Any
 
 import httpx
 from fastapi import Depends, HTTPException, status
@@ -7,6 +9,29 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.config import settings
 
 _http_bearer = HTTPBearer()
+
+# Session cache: token -> (user_dict, expires_at_monotonic)
+_session_cache: dict[str, tuple[dict, float]] = {}
+_SESSION_TTL = 60.0  # seconds
+
+
+def _cache_get(token: str) -> dict | None:
+    entry = _session_cache.get(token)
+    if entry and time.monotonic() < entry[1]:
+        return entry[0]
+    _session_cache.pop(token, None)
+    return None
+
+
+def _cache_set(token: str, user: dict) -> None:
+    # Evict stale entries if cache grows large
+    if len(_session_cache) > 1000:
+        now = time.monotonic()
+        expired = [k for k, v in _session_cache.items() if v[1] < now]
+        for k in expired:
+            del _session_cache[k]
+    _session_cache[token] = (user, time.monotonic() + _SESSION_TTL)
+
 
 _COOKIE_NAME = "__Secure-neon-auth.session_token"
 
@@ -19,10 +44,15 @@ async def get_current_user(
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+    token = credentials.credentials
+
+    cached = _cache_get(token)
+    if cached:
+        return cached
+
     base = settings.NEON_AUTH_BASE_URL.rstrip("/")
-    # The client sends the full signed token (decoded cookie value).
-    # We forward it as the cookie Neon Auth expects.
-    cookie_value = urllib.parse.quote(credentials.credentials, safe=".")
+    cookie_value = urllib.parse.quote(token, safe=".")
     try:
         async with httpx.AsyncClient() as client:
             resp = await client.get(
@@ -41,8 +71,10 @@ async def get_current_user(
     if not user or not user.get("id"):
         raise credentials_exception
 
-    return {
+    result = {
         "id": user["id"],
         "email": user.get("email"),
         "name": user.get("name"),
     }
+    _cache_set(token, result)
+    return result

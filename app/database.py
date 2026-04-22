@@ -12,7 +12,7 @@ async def get_pool() -> asyncpg.Pool:
             f"@{settings.DB_HOST}:{settings.DB_PORT}/{settings.DB_NAME}"
             f"?sslmode=require"
         )
-        _pool = await asyncpg.create_pool(dsn=dsn, min_size=2, max_size=10, statement_cache_size=0)
+        _pool = await asyncpg.create_pool(dsn=dsn, min_size=2, max_size=20, statement_cache_size=0)
     return _pool
 
 

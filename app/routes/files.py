@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import aiofiles
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
 
 from app.config import settings
@@ -15,6 +15,7 @@ from app.database import get_db
 from app.dependencies import get_current_user
 from app.models.file import ActivityOut, FileOut, FileUpdate, FileRename, MetadataUpdate, VisibilityUpdate
 from app.models.share import Visibility
+from app.utils.webhooks import fire_webhooks
 
 router = APIRouter(prefix="/files", tags=["files"])
 
@@ -30,6 +31,7 @@ def _safe_path(relative: str) -> str:
 
 @router.post("/upload", response_model=FileOut, status_code=status.HTTP_201_CREATED)
 async def upload_file(
+    background: BackgroundTasks,
     file: UploadFile = File(...),
     is_public: bool = Form(False),
     visibility: Visibility = Form(Visibility.private),
@@ -93,7 +95,12 @@ async def upload_file(
         parsed_tags,
         json.dumps(parsed_metadata) if parsed_metadata else None,
     )
-    return _row_to_dict(row)
+    result = _row_to_dict(row)
+    background.add_task(
+        fire_webhooks, db, current_user["id"], "file.uploaded",
+        {"file_id": result["id"], "name": result["name"], "size": result["size"]},
+    )
+    return result
 
 
 @router.get("/search", response_model=list[FileOut])
@@ -198,6 +205,7 @@ async def get_file(
 async def download_file(
     file_id: int,
     request: Request,
+    background: BackgroundTasks,
     db=Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -226,6 +234,10 @@ async def download_file(
         request.client.host if request.client else None,
         request.headers.get("user-agent"),
         current_user["id"],
+    )
+    background.add_task(
+        fire_webhooks, db, current_user["id"], "file.downloaded",
+        {"file_id": file_id, "name": row["name"]},
     )
 
     return FileResponse(
@@ -447,11 +459,12 @@ async def update_file(
 @router.delete("/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_file(
     file_id: int,
+    background: BackgroundTasks,
     db=Depends(get_db),
     current_user=Depends(get_current_user),
 ):
     row = await db.fetchrow(
-        "SELECT id FROM files WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+        "SELECT id, name FROM files WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
         file_id,
         current_user["id"],
     )
@@ -462,6 +475,10 @@ async def delete_file(
         "UPDATE files SET deleted_at = $1 WHERE id = $2",
         datetime.now(timezone.utc),
         file_id,
+    )
+    background.add_task(
+        fire_webhooks, db, current_user["id"], "file.deleted",
+        {"file_id": file_id, "name": row["name"]},
     )
 
 

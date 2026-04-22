@@ -4,13 +4,14 @@ import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
 
 from app.config import settings
 from app.database import get_db
 from app.dependencies import get_current_user
 from app.models.share import ShareLinkCreate, ShareLinkOut, ShareLinkAccess, ShareLinkUpdate
+from app.utils.webhooks import fire_webhooks
 
 router = APIRouter(tags=["share"])
 
@@ -39,6 +40,7 @@ def _row_to_share(row) -> dict:
 async def create_share_link(
     file_id: int,
     body: ShareLinkCreate,
+    background: BackgroundTasks,
     db=Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -65,7 +67,12 @@ async def create_share_link(
         body.max_uses,
         body.expires_at,
     )
-    return _row_to_share(link)
+    result = _row_to_share(link)
+    background.add_task(
+        fire_webhooks, db, current_user["id"], "file.shared",
+        {"file_id": file_id, "token": token, "max_uses": body.max_uses},
+    )
+    return result
 
 
 # ── Owner: list share links for a file ──────────────────────────────────────

@@ -6,3 +6,6 @@ httpx
 python-multipart
 aiofiles
 pydantic-settings
+Pillow
+pypdf
+slowapi
