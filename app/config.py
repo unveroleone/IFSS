@@ -8,9 +8,9 @@ class Settings(BaseSettings):
     DB_HOST: str
     DB_PORT: int = 5432
 
-    # Neon Auth JWKS URL – found in Neon Console → Auth → Setup
-    # e.g. https://<endpoint>.neonauth...aws.neon.tech/<db>/auth/.well-known/jwks.json
-    NEON_AUTH_JWKS_URL: str
+    # Neon Auth base URL – from Neon Console → Auth → Setup
+    # e.g. https://<endpoint>.neonauth...aws.neon.tech/<db>/auth
+    NEON_AUTH_BASE_URL: str
 
     UPLOAD_DIR: str = "uploads"
 
