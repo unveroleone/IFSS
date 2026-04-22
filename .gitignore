@@ -42,8 +42,9 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# Uploads
+# Folders 
 uploads/
+migrations/
 
 # Logs
 *.log

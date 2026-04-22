@@ -4,6 +4,7 @@ from fastapi import FastAPI
 
 from app.database import get_pool, close_pool
 from app.routes import auth, files
+from app.routes import share
 
 
 @asynccontextmanager
@@ -21,6 +22,7 @@ app = FastAPI(
 
 app.include_router(auth.router)
 app.include_router(files.router)
+app.include_router(share.router)
 
 
 @app.get("/health", tags=["health"])
