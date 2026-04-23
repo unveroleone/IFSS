@@ -14,6 +14,11 @@ class Settings(BaseSettings):
 
     UPLOAD_DIR: str = "uploads"
 
+    # Comma-separated list of allowed CORS origins, e.g.:
+    # CORS_ORIGINS=http://localhost:3000,https://app.example.com
+    # Use * to allow all origins (not recommended in production)
+    CORS_ORIGINS: str = "*"
+
     class Config:
         env_file = ".env"
 

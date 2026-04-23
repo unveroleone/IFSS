@@ -623,7 +623,7 @@ async def delete_file(
 
     await db.execute(
         "UPDATE files SET deleted_at = $1 WHERE id = $2",
-        datetime.now(timezone.utc),
+        datetime.now(timezone.utc).replace(tzinfo=None),
         file_id,
     )
     background.add_task(

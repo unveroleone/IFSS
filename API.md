@@ -7,13 +7,13 @@
 
 ## Authentication
 
-All endpoints (except public share access) require a Neon Auth session token passed as a Bearer token in the `Authorization` header.
+All protected endpoints require the **full signed session token** as a Bearer header:
 
 ```
-Authorization: Bearer <session_token>
+Authorization: Bearer <token.signature>
 ```
 
-The token is the full signed value returned by Neon Auth on sign-in (format: `token.signature`).
+Obtain this token via `POST /auth/sign-in` (see below). Do **not** use the token from Neon Auth's sign-in JSON response directly — it is missing the HMAC signature required for session validation.
 
 ---
 
@@ -126,6 +126,53 @@ X-RateLimit-Reset: 1714000000
 ## Endpoints
 
 ### Auth
+
+#### `POST /auth/sign-in`
+
+Sign in with email and password. Proxies to Neon Auth and returns the **full signed token** (including HMAC signature) that must be used as the Bearer token on all subsequent requests.
+
+**Request body**
+
+```json
+{
+  "email": "user@example.com",
+  "password": "yourpassword"
+}
+```
+
+**Response `200`**
+
+```json
+{
+  "token": "TUqfHRDuj7D1RsxGTasR5DAKUJOGEBv2.j0a8GtPHhfTCJIz1eYu9o6RN8cnZF9NHumCT13UBUys=",
+  "user": {
+    "id": "uuid-string",
+    "email": "user@example.com",
+    "name": "Ramon"
+  }
+}
+```
+
+Store `token` and send it as `Authorization: Bearer <token>` on every request.
+
+**Error responses**
+
+- `401` — invalid email or password
+- `502` — Neon Auth service unreachable
+
+---
+
+#### `POST /auth/sign-out`
+
+Invalidates the current session. Requires authentication.
+
+**Response `200`**
+
+```json
+{ "detail": "Signed out" }
+```
+
+---
 
 #### `GET /auth/me`
 

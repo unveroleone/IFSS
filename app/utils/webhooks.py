@@ -47,6 +47,8 @@ async def fire_webhooks(
         default=str,
     )
 
+    def
+
     async with httpx.AsyncClient(timeout=10.0) as client:
         for row in rows:
             sig = _sign(row["secret"], payload)

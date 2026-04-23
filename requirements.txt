@@ -5,6 +5,7 @@ python-jose[cryptography]
 httpx
 python-multipart
 aiofiles
+pydantic[email]
 pydantic-settings
 Pillow
 pypdf

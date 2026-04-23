@@ -3,16 +3,19 @@ import urllib.parse
 from typing import Any
 
 import httpx
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import settings
 
-_http_bearer = HTTPBearer()
+_http_bearer = HTTPBearer(auto_error=False)  # auto_error=False so cookie auth can still work
 
 # Session cache: token -> (user_dict, expires_at_monotonic)
 _session_cache: dict[str, tuple[dict, float]] = {}
 _SESSION_TTL = 60.0  # seconds
+
+_COOKIE_NAME = "__Secure-neon-auth.session_token"
+_OUR_COOKIE = "ifss_session"
 
 
 def _cache_get(token: str) -> dict | None:
@@ -33,11 +36,9 @@ def _cache_set(token: str, user: dict) -> None:
     _session_cache[token] = (user, time.monotonic() + _SESSION_TTL)
 
 
-_COOKIE_NAME = "__Secure-neon-auth.session_token"
-
-
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(_http_bearer),
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_http_bearer),
 ) -> dict:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -45,7 +46,12 @@ async def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
 
-    token = credentials.credentials
+    # Prefer HttpOnly cookie (browser flow); fall back to Bearer header (API clients)
+    token: str | None = request.cookies.get(_OUR_COOKIE)
+    if not token and credentials:
+        token = credentials.credentials
+    if not token:
+        raise credentials_exception
 
     cached = _cache_get(token)
     if cached:

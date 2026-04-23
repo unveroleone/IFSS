@@ -123,7 +123,7 @@ async def revoke_share_link(
 
     await db.execute(
         "UPDATE share_links SET deleted_at = $1 WHERE id = $2",
-        datetime.now(timezone.utc),
+        datetime.now(timezone.utc).replace(tzinfo=None),
         link_id,
     )
 
