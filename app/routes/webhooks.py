@@ -8,6 +8,15 @@ from app.models.webhook import WebhookCreate, WebhookOut, WebhookUpdate
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
+@router.get("/types", response_model=list[str])
+async def get_webhook_types(
+    db=Depends(get_db),
+):
+    rows= await db.fetch(
+        "SELECT * FROM webhook_types"
+    )
+
+    return [r["name"] for r in rows]
 
 @router.post("/", response_model=WebhookOut, status_code=status.HTTP_201_CREATED)
 async def create_webhook(
@@ -18,14 +27,15 @@ async def create_webhook(
     secret = secrets.token_hex(32)
     row = await db.fetchrow(
         """
-        INSERT INTO webhooks (owner_id, url, events, secret)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO webhooks (owner_id, url, events, secret, template_type)
+        VALUES ($1, $2, $3, $4, $5)
         RETURNING *
         """,
         current_user["id"],
         str(body.url),
         [e.value for e in body.events],
         secret,
+        body.template_type,
     )
     return dict(row)
 

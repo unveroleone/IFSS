@@ -14,6 +14,7 @@ class WebhookEvent(str, Enum):
 class WebhookCreate(BaseModel):
     url: HttpUrl
     events: list[WebhookEvent]
+    template_type: Optional[str] = "generic"
 
 
 class WebhookOut(BaseModel):
@@ -23,6 +24,7 @@ class WebhookOut(BaseModel):
     events: list[str]
     is_active: bool
     created_at: datetime
+    template_type: Optional[str] = "generic"
 
 
 class WebhookUpdate(BaseModel):
