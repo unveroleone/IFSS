@@ -14,6 +14,14 @@ def _sign(secret: str, payload: str) -> str:
         secret.encode(), payload.encode(), hashlib.sha256
     ).hexdigest()
 
+def _format_payload(template_type: str, event:str, data:str):
+        if template_type == "discord":
+            return json.dumps({"content": f"Event: {event}"})
+        elif template_type == "slack":
+            return json.dumps({"text": f"Event: {event}"})
+        else:  
+            return json.dumps({"event": event, "timestamp": ..., "data": data})
+
 
 async def fire_webhooks(
     db,
@@ -38,16 +46,7 @@ async def fire_webhooks(
     if not rows:
         return
 
-    payload = json.dumps(
-        {
-            "event": event,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "data": data,
-        },
-        default=str,
-    )
-
-    def
+    payload = _format_payload(row["template_type"], event, data)
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         for row in rows:
