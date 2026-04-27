@@ -1,4 +1,8 @@
+import asyncio
+import ipaddress
 import secrets
+import socket
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -7,6 +11,33 @@ from app.dependencies import get_current_user
 from app.models.webhook import WebhookCreate, WebhookOut, WebhookUpdate
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
+
+
+async def _assert_public_url(url: str) -> None:
+    """Reject URLs that resolve to private/loopback/link-local hosts (SSRF prevention)."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise HTTPException(status_code=400, detail="Webhook URL must use http or https")
+    hostname = parsed.hostname
+    if not hostname:
+        raise HTTPException(status_code=400, detail="Invalid webhook URL")
+    loop = asyncio.get_event_loop()
+    try:
+        infos = await loop.run_in_executor(
+            None, lambda: socket.getaddrinfo(hostname, None)
+        )
+    except socket.gaierror:
+        raise HTTPException(status_code=400, detail="Webhook URL hostname could not be resolved")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            raise HTTPException(status_code=400, detail="Webhook URL must point to a public host")
 
 @router.get("/types", response_model=list[str])
 async def get_webhook_types(
@@ -24,6 +55,7 @@ async def create_webhook(
     db=Depends(get_db),
     current_user=Depends(get_current_user),
 ):
+    await _assert_public_url(str(body.url))
     secret = secrets.token_hex(32)
     row = await db.fetchrow(
         """
@@ -87,6 +119,7 @@ async def update_webhook(
     params: list = []
 
     if body.url is not None:
+        await _assert_public_url(str(body.url))
         params.append(str(body.url))
         set_clauses.append(f"url = ${len(params)}")
     if body.events is not None:

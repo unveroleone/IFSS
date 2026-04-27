@@ -14,6 +14,8 @@ from app.models.share import ImageLinkCreate, ImageLinkOut
 router = APIRouter(tags=["image-links"])
 
 _IMAGE_MIME_PREFIXES = ("image/",)
+# SVG and XML-based image types can execute embedded JavaScript when rendered inline.
+_IMAGE_MIME_SCRIPTABLE = frozenset({"image/svg+xml", "image/svg", "image/xml"})
 
 
 def _safe_path(relative: str) -> str:
@@ -25,7 +27,11 @@ def _safe_path(relative: str) -> str:
 
 
 def _assert_image(mime_type: Optional[str]) -> None:
-    if not mime_type or not any(mime_type.startswith(p) for p in _IMAGE_MIME_PREFIXES):
+    if (
+        not mime_type
+        or not any(mime_type.startswith(p) for p in _IMAGE_MIME_PREFIXES)
+        or mime_type in _IMAGE_MIME_SCRIPTABLE
+    ):
         raise HTTPException(
             status_code=400,
             detail="Direct image links are only supported for image files",
