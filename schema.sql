@@ -29,6 +29,20 @@ CREATE INDEX IF NOT EXISTS idx_files_deleted_at ON files(deleted_at);
 CREATE INDEX IF NOT EXISTS idx_files_checksum   ON files(checksum);
 CREATE INDEX IF NOT EXISTS idx_files_tags       ON files USING GIN(tags);
 
+-- Direct image links table
+CREATE TABLE IF NOT EXISTS image_links (
+    id         SERIAL PRIMARY KEY,
+    file_id    INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    token      VARCHAR(64) NOT NULL UNIQUE,
+    expires_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted_at TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_image_links_token      ON image_links(token);
+CREATE INDEX IF NOT EXISTS idx_image_links_file_id    ON image_links(file_id);
+CREATE INDEX IF NOT EXISTS idx_image_links_expires_at ON image_links(expires_at);
+
 -- Auto-update updated_at trigger
 CREATE OR REPLACE FUNCTION update_updated_at_column()
 RETURNS TRIGGER AS $$

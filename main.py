@@ -10,7 +10,7 @@ from slowapi.util import get_remote_address
 from app.config import settings
 from app.database import get_pool, close_pool
 from app.routes import auth, files
-from app.routes import share, preview, webhooks
+from app.routes import share, preview, webhooks, image_links
 
 limiter = Limiter(key_func=get_remote_address, default_limits=["120/minute"])
 
@@ -46,6 +46,7 @@ app.include_router(files.router)
 app.include_router(share.router)
 app.include_router(preview.router)
 app.include_router(webhooks.router)
+app.include_router(image_links.router)
 
 
 @app.get("/health", tags=["health"])

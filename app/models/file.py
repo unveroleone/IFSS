@@ -106,3 +106,6 @@ class FolderOut(BaseModel):
 class FolderCreate(BaseModel):
     name: str
     parent_id: Optional[int] = None
+
+class FolderMoveIn(BaseModel):
+    parent_id: Optional[int] = None

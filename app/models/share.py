@@ -59,3 +59,15 @@ class BulkShareCreate(BaseModel):
     password: Optional[str] = None   # same password for all
     max_uses: Optional[int] = None   # per link
     expires_at: Optional[datetime] = None
+
+
+class ImageLinkCreate(BaseModel):
+    expires_at: Optional[datetime] = None
+
+
+class ImageLinkOut(BaseModel):
+    id: int
+    file_id: int
+    token: str
+    expires_at: Optional[datetime]
+    created_at: datetime

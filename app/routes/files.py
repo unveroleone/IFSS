@@ -16,7 +16,7 @@ from app.dependencies import get_current_user
 from app.models.file import (
     ActivityOut, BatchRequest, BatchOperation, BatchResult,
     FileOut, FileUpdate, FileRename, FileVersionOut, FolderCreate, FolderOut,
-    MetadataUpdate, MoveFile, TagUpdate, VisibilityUpdate,
+    MetadataUpdate, MoveFile, TagUpdate, VisibilityUpdate, FolderMoveIn,
 )
 from app.models.share import Visibility
 from app.utils.webhooks import fire_webhooks
@@ -293,6 +293,21 @@ async def create_folder(
         "INSERT INTO folders (owner_id, name, parent_id) VALUES ($1,$2,$3) RETURNING *",
         current_user["id"], body.name.strip(), body.parent_id,
     )
+    return dict(row)
+
+@router.patch("/folders/{folder_id}", response_model=FolderOut)
+async def move_folder(
+    folder_id: int,
+    body: FolderMoveIn,
+    user=Depends(get_current_user),
+    db=Depends(get_db),
+):
+    row = await db.fetchrow(
+        "UPDATE folders SET parent_id = $1 WHERE id = $2 AND owner_id = $3 RETURNING *",
+        body.parent_id, folder_id, user["id"]
+    )
+    if not row:
+        raise HTTPException(404)
     return dict(row)
 
 
